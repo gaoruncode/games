@@ -1426,6 +1426,7 @@ input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border-radius
       btnStart.textContent = '继续';
       overlayText.textContent = '⏸ 已暂停';
       overlaySub.textContent = '按空格继续 · 点击下方「结束游戏」';
+      document.getElementById('stats-grid').innerHTML = '';
       overlay.classList.add('show');
     } else if (state === STATE.PAUSED) {
       state = STATE.PLAYING;
