@@ -506,10 +506,15 @@ input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border-radius
         <li><strong>空格键</strong> — 开始 / 暂停 / 继续</li>
         <li><strong>触屏滑动</strong> — 控制方向（移动端）</li>
       </ul>
-      <p><strong>💡 道具效果：</strong></p>
+      <p><strong>🍎 水果系统：</strong>不同水果分值不同</p>
       <ul>
-        <li>🟡 黄色 — 速度降低（限时）</li>
-        <li>🔵 蓝色 — 额外加分</li>
+        <li>🍎 苹果 10分 / 🍊 橙子 15分 / 🍇 葡萄 20分</li>
+        <li>🍌 香蕉 25分 / 🍉 西瓜 30分 / 🍑 桃子 40分</li>
+      </ul>
+      <p><strong>💡 道具效果：</strong>闪烁的水果，效果随机</p>
+      <ul>
+        <li>🐢 速度降低（限时）</li>
+        <li>✨ 额外 +50 分</li>
       </ul>
       <p><strong>🔥 连击系统：</strong>连续吃到食物可叠加连击，获得分数加成！</p>
       <p><strong>⚠️ 结束条件：</strong>撞墙（穿墙模式除外）、撞障碍物、撞到自己。</p>
@@ -1234,27 +1239,19 @@ input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border-radius
       }
     }
 
-    // 食物——Emoji + 实色底圆（兼容所有系统）
+    // 食物——直接用 Emoji 绘制
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const efz = Math.max(10, Math.round(cellSize * 0.78));
-    try {
     for (const f of foods) {
       const fruitDef = FRUITS[f.type] || FRUITS.apple;
       const x = f.x * cellSize + cellSize / 2;
       const y = f.y * cellSize + cellSize / 2;
-      // 实色底圆（保证始终有颜色可见）
-      ctx.fillStyle = fruitDef.color;
-      ctx.beginPath(); ctx.arc(x, y, cellSize * 0.38, 0, Math.PI * 2); ctx.fill();
-      // Emoji 文字
       ctx.font = 'bold ' + efz + 'px sans-serif';
-      ctx.fillStyle = '#fff';
       ctx.fillText(fruitDef.emoji, x, y);
     }
-    } catch(e) { console.warn('食物渲染:', e.message); }
 
-    // 道具——也用 Emoji（底色圆 + 闪烁区分）
-    try {
+    // 道具——也用 Emoji（靠闪烁区分）
     for (const it of items) {
       const itemFruit = FRUITS[it.fruitType] || FRUITS.apple;
       const x_i = it.x * cellSize + cellSize / 2;
@@ -1269,15 +1266,10 @@ input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border-radius
       const range = 1 - alphaMin;
       const pulse = alphaMin + range * (Math.sin(Date.now() / freq) + 1) / 2;
       ctx.globalAlpha = pulse;
-      // 底色圆
-      ctx.fillStyle = itemFruit.color + '99';
-      ctx.beginPath(); ctx.arc(x_i, y_i, cellSize * 0.38, 0, Math.PI * 2); ctx.fill();
       ctx.font = 'bold ' + efz + 'px sans-serif';
-      ctx.fillStyle = '#fff';
       ctx.fillText(itemFruit.emoji, x_i, y_i);
       ctx.globalAlpha = 1;
     }
-    } catch(e) { console.warn('道具渲染:', e.message); }
 
     // 蛇 — 以 cellSize 为边长的正方形格子，横走/竖走粗细完全一致
     // tinyCell = cellSize < 8 时隐藏蛇眼睛、去除 +1 padding，避免亚像素 / 越界
@@ -1644,11 +1636,16 @@ input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border-radius
           <li><strong>空格键</strong> — 开始 / 暂停 / 继续</li>
           <li><strong>触屏滑动</strong> — 控制方向（移动端）</li>
         </ul>
-        <p><strong>💡 道具效果：</strong></p>
-        <ul>
-          <li>🟡 黄色 — 速度降低（限时）</li>
-          <li>🔵 蓝色 — 额外加分</li>
-        </ul>
+        <p><strong>🍎 水果系统：</strong>不同水果分值不同</p>
+          <ul>
+            <li>🍎 苹果10分 / 🍊 橙子15分 / 🍇 葡萄20分</li>
+            <li>🍌 香蕉25分 / 🍉 西瓜30分 / 🍑 桃子40分</li>
+          </ul>
+          <p><strong>💡 道具效果：</strong>闪烁的水果，效果随机</p>
+          <ul>
+            <li>🐢 速度降低（限时）</li>
+            <li>✨ 额外 +50 分</li>
+          </ul>
         <p><strong>🔥 连击系统：</strong>连续吃到食物可叠加连击，获得分数加成！</p>
         <p><strong>⚠️ 结束条件：</strong>撞墙（穿墙模式除外）、撞障碍物、撞到自己。</p>
       `;
