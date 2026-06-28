@@ -650,6 +650,20 @@ input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border-radius
   let deathAnim = { active: false, startTime: 0, duration: 600, segments: [] };
   let deathAnimFrameId = null;
 
+  // 吃东西动画（蛇头张嘴——夸张版）
+  let eatingAnim = { active: false, startTime: 0, duration: 350 };
+
+  // ---- 水果配置 ----
+  const FRUITS = {
+    apple:      { score: 10, color: '#e74c3c', light: '#ff8888', dark: '#c0392b', name: '🍎', emoji: '🍎' },
+    orange:     { score: 15, color: '#f39c12', light: '#ffcc44', dark: '#d68910', name: '🍊', emoji: '🍊' },
+    grape:      { score: 20, color: '#8e44ad', light: '#bb77ee', dark: '#6c3483', name: '🍇', emoji: '🍇' },
+    watermelon: { score: 30, color: '#27ae60', light: '#66dd88', dark: '#1e8449', name: '🍉', emoji: '🍉' },
+    banana:     { score: 25, color: '#f1c40f', light: '#ffee66', dark: '#d4ac0d', name: '🍌', emoji: '🍌' },
+    peach:      { score: 40, color: '#fd79a8', light: '#ffbbcc', dark: '#e84393', name: '🍑', emoji: '🍑' },
+  };
+  const FRUIT_TYPES = Object.keys(FRUITS);
+
   // ---- 初始化 ----
   function initAudio() {
     if (!audioCtx) {
@@ -873,6 +887,8 @@ input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border-radius
     // 清理死亡动画
     deathAnim.active = false;
     if (deathAnimFrameId) { cancelAnimationFrame(deathAnimFrameId); deathAnimFrameId = null; }
+    // 清理吃东西动画
+    eatingAnim.active = false;
     particles = [];
     floatingTexts = [];
     // 重置速度
@@ -927,7 +943,8 @@ input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border-radius
       } while (occupied.has(key) && tries < 100);
       if (tries >= 100) break;
       occupied.add(key);
-      foods.push({ x, y, type: 'normal' });
+      const fruitType = FRUIT_TYPES[Math.floor(Math.random() * FRUIT_TYPES.length)];
+      foods.push({ x, y, type: fruitType });
     }
   }
 
@@ -951,8 +968,9 @@ input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border-radius
       occupied.add(key);
       const types = ['speed', 'score'];
       const type = types[Math.floor(Math.random() * types.length)];
+      const itemFruitType = FRUIT_TYPES[Math.floor(Math.random() * FRUIT_TYPES.length)];
       const expires = Date.now() + 6000 + Math.random() * 4000;
-      items.push({ x, y, type, expires });
+      items.push({ x, y, type, fruitType: itemFruitType, expires });
     }
   }
 
@@ -999,11 +1017,14 @@ input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border-radius
       if (f.x === nx && f.y === ny) {
         foods.splice(i, 1);
         growing = true;
+        eatingAnim.active = true;
+        eatingAnim.startTime = Date.now();
         combo++;
         foodsEaten++;
         lastEatTime = Date.now();
         if (combo > maxCombo) maxCombo = combo;
-        const baseScore = 10;
+        const fruitDef = FRUITS[f.type] || FRUITS.apple;
+        const baseScore = fruitDef.score;
         bonusMultiplier = 1 + (combo - 1) * .25;
         if (bonusMultiplier > 5) bonusMultiplier = 5;
         const pts = Math.floor(baseScore * bonusMultiplier);
@@ -1011,8 +1032,9 @@ input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border-radius
         playEat();
         if (combo >= 5) showToast(`🔥 ${combo} 连击！x${bonusMultiplier.toFixed(1)}`, 'toast-combo');
         if (combo >= 3) playCombo();
-        spawnParticles(nx * cellSize + cellSize/2, ny * cellSize + cellSize/2, '#ff6b6b', 15);
-        spawnFloatingText(nx * cellSize + cellSize/2, ny * cellSize + cellSize/2, '+' + pts, '#ff6b6b');
+        if (baseScore >= 30) showToast(`${fruitDef.emoji} ${fruitDef.name} +${baseScore}分！`);
+        spawnParticles(nx * cellSize + cellSize/2, ny * cellSize + cellSize/2, fruitDef.color, 15);
+        spawnFloatingText(nx * cellSize + cellSize/2, ny * cellSize + cellSize/2, fruitDef.emoji + '+' + pts, fruitDef.color);
         // 更新等级
         const newLevel = Math.floor(score / 100) + 1;
         if (newLevel > level) {
@@ -1034,7 +1056,8 @@ input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border-radius
         applyItem(it);
         itemsCollected++;
         items.splice(i, 1);
-        spawnParticles(nx * cellSize + cellSize/2, ny * cellSize + cellSize/2, '#ffd93d', 20);
+        const itFruit = FRUITS[it.fruitType] || FRUITS.apple;
+        spawnParticles(nx * cellSize + cellSize/2, ny * cellSize + cellSize/2, itFruit.color, 20);
         playItem();
         return 'item';
       }
@@ -1044,16 +1067,17 @@ input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border-radius
   }
 
   function applyItem(item) {
+    const itemFruit = FRUITS[item.fruitType] || FRUITS.apple;
     switch (item.type) {
       case 'speed':
-        showToast('🐢 速度降低！(5秒)', 'toast-combo');
+        showToast(itemFruit.emoji + ' ' + itemFruit.name + ' — 速度降低！(5秒)', 'toast-combo');
         applySpeedBoost(5000);
         break;
       case 'score':
         const pts = 50;
         score += pts;
-        spawnFloatingText(item.x * cellSize + cellSize/2, item.y * cellSize + cellSize/2, '+' + pts, '#6bcbff');
-        showToast('✨ 额外 +50 分！');
+        spawnFloatingText(item.x * cellSize + cellSize/2, item.y * cellSize + cellSize/2, itemFruit.emoji + '+' + pts, '#ffdd55');
+        showToast(itemFruit.emoji + ' ' + itemFruit.name + ' — 额外 +50 分！');
         break;
     }
   }
@@ -1210,32 +1234,33 @@ input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border-radius
       }
     }
 
-    // 食物（圆形，半径基于 cellSize）
+    // 食物——Emoji + 实色底圆（兼容所有系统）
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const efz = Math.max(10, Math.round(cellSize * 0.78));
+    try {
     for (const f of foods) {
-      const cx_f = f.x * cellSize + cellSize / 2;
-      const cy_f = f.y * cellSize + cellSize / 2;
-      const r = cellSize * .35;
-      const grad = ctx.createRadialGradient(cx_f - r*.3, cy_f - r*.3, 1, cx_f, cy_f, r);
-      grad.addColorStop(0, '#ff8888');
-      grad.addColorStop(1, '#ff4444');
-      ctx.fillStyle = grad;
-      ctx.beginPath(); ctx.arc(cx_f, cy_f, r, 0, Math.PI * 2); ctx.fill();
-      // 高光
-      ctx.fillStyle = 'rgba(255,255,255,.3)';
-      ctx.beginPath(); ctx.arc(cx_f - r*.25, cy_f - r*.25, r*.3, 0, Math.PI * 2); ctx.fill();
+      const fruitDef = FRUITS[f.type] || FRUITS.apple;
+      const x = f.x * cellSize + cellSize / 2;
+      const y = f.y * cellSize + cellSize / 2;
+      // 实色底圆（保证始终有颜色可见）
+      ctx.fillStyle = fruitDef.color;
+      ctx.beginPath(); ctx.arc(x, y, cellSize * 0.38, 0, Math.PI * 2); ctx.fill();
+      // Emoji 文字
+      ctx.font = 'bold ' + efz + 'px sans-serif';
+      ctx.fillStyle = '#fff';
+      ctx.fillText(fruitDef.emoji, x, y);
     }
+    } catch(e) { console.warn('食物渲染:', e.message); }
 
-    // 道具（菱形居中）
+    // 道具——也用 Emoji（底色圆 + 闪烁区分）
+    try {
     for (const it of items) {
-      const cx_i = it.x * cellSize + cellSize / 2;
-      const cy_i = it.y * cellSize + cellSize / 2;
-      const r = cellSize * .38;
-      let color1, color2;
-      if (it.type === 'speed') { color1 = '#ffee77'; color2 = '#ffbb00'; }
-      else if (it.type === 'score') { color1 = '#77ddff'; color2 = '#3399ff'; }
-      else { color1 = '#ff77ff'; color2 = '#cc44cc'; }
-      // 闪烁效果：根据道具剩余时间动态加速，闪烁越来越快、越来越明显
-      const remaining = Math.max(0, (it.expires - Date.now()) / 6000); // 归一化 1→0
+      const itemFruit = FRUITS[it.fruitType] || FRUITS.apple;
+      const x_i = it.x * cellSize + cellSize / 2;
+      const y_i = it.y * cellSize + cellSize / 2;
+      // 闪烁效果（根据道具剩余时间动态加速）
+      const remaining = Math.max(0, (it.expires - Date.now()) / 6000);
       let freq, alphaMin;
       if (remaining > 0.6) { freq = 200; alphaMin = 0.75; }
       else if (remaining > 0.3) { freq = 120; alphaMin = 0.6; }
@@ -1244,20 +1269,15 @@ input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border-radius
       const range = 1 - alphaMin;
       const pulse = alphaMin + range * (Math.sin(Date.now() / freq) + 1) / 2;
       ctx.globalAlpha = pulse;
-      const grad = ctx.createRadialGradient(cx_i - r*.3, cy_i - r*.3, 1, cx_i, cy_i, r);
-      grad.addColorStop(0, color1);
-      grad.addColorStop(1, color2);
-      ctx.fillStyle = grad;
-      // 菱形
-      ctx.beginPath();
-      ctx.moveTo(cx_i, cy_i - r);
-      ctx.lineTo(cx_i + r, cy_i);
-      ctx.lineTo(cx_i, cy_i + r);
-      ctx.lineTo(cx_i - r, cy_i);
-      ctx.closePath();
-      ctx.fill();
+      // 底色圆
+      ctx.fillStyle = itemFruit.color + '99';
+      ctx.beginPath(); ctx.arc(x_i, y_i, cellSize * 0.38, 0, Math.PI * 2); ctx.fill();
+      ctx.font = 'bold ' + efz + 'px sans-serif';
+      ctx.fillStyle = '#fff';
+      ctx.fillText(itemFruit.emoji, x_i, y_i);
       ctx.globalAlpha = 1;
     }
+    } catch(e) { console.warn('道具渲染:', e.message); }
 
     // 蛇 — 以 cellSize 为边长的正方形格子，横走/竖走粗细完全一致
     // tinyCell = cellSize < 8 时隐藏蛇眼睛、去除 +1 padding，避免亚像素 / 越界
@@ -1270,13 +1290,54 @@ input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border-radius
           const cx = sx + cellSize / 2;
           const cy = sy + cellSize / 2;
           const cr = cellSize / 2 + 1;
+          const headColor = getComputedStyle(document.documentElement).getPropertyValue('--snake-head').trim() || '#00d4aa';
           const grad = ctx.createRadialGradient(cx - 2, cy - 2, 1, cx, cy, cr);
-          grad.addColorStop(0, getComputedStyle(document.documentElement).getPropertyValue('--snake-head').trim() || '#00d4aa');
-          grad.addColorStop(1, (getComputedStyle(document.documentElement).getPropertyValue('--snake-head').trim() || '#00d4aa') + 'cc');
+          grad.addColorStop(0, headColor);
+          grad.addColorStop(1, headColor + 'cc');
           ctx.fillStyle = grad;
-          ctx.beginPath();
-          ctx.arc(cx, cy, cr, 0, Math.PI * 2);
-          ctx.fill();
+
+          // 吃东西动画：像吃豆人（Pac-Man）一样张嘴闭合
+          let mouthAngle = 0;
+          if (eatingAnim.active) {
+            const elapsed = Date.now() - eatingAnim.startTime;
+            const progress = Math.min(elapsed / eatingAnim.duration, 1);
+            if (progress < 1) {
+              // 三角波：线性张开 → 线性闭合，干净利落
+              // progress 0→0.5 张嘴, 0.5→1 闭嘴
+              const tri = progress < 0.5 ? progress * 2 : 2 - progress * 2;
+              mouthAngle = tri * 0.75; // 最大 ~43°
+            } else {
+              eatingAnim.active = false;
+            }
+          }
+
+          if (mouthAngle > 0.01) {
+            const dirAngle = Math.atan2(direction.y, direction.x);
+            // 蛇头圆形带缺口（吃豆人风格）
+            ctx.fillStyle = headColor;
+            ctx.beginPath();
+            ctx.moveTo(cx, cy);
+            ctx.arc(cx, cy, cr, dirAngle - mouthAngle, dirAngle + mouthAngle);
+            ctx.closePath();
+            ctx.fill();
+            // 口腔内部——深色
+            ctx.fillStyle = 'rgba(0,0,0,.35)';
+            ctx.beginPath();
+            ctx.moveTo(cx, cy);
+            ctx.arc(cx, cy, cr, dirAngle - mouthAngle * 0.8, dirAngle + mouthAngle * 0.8);
+            ctx.closePath();
+            ctx.fill();
+          } else {
+            // 正常闭着嘴的蛇头（渐变圆）
+            const grad = ctx.createRadialGradient(cx - 2, cy - 2, 1, cx, cy, cr);
+            grad.addColorStop(0, headColor);
+            grad.addColorStop(1, headColor + 'cc');
+            ctx.fillStyle = grad;
+            ctx.beginPath();
+            ctx.arc(cx, cy, cr, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
           // 眼睛 — 按方向偏置，所有尺寸基于 cellSize 缩放
           const eyeR = cellSize * .14;
           const eyeOff = cellSize * .22;
