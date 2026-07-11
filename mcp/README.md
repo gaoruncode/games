@@ -11,6 +11,7 @@
 - 🔌 **标准 MCP**：基于官方 TypeScript SDK，stdio 传输，可被 ZCode / Claude Desktop 等客户端直接调用
 - 🔧 **4 个工具**：列出库、查能力、查用法、搜索库
 - 📦 **零代码扩展**：添加新库只需「建文件夹 + 写两个 md + 改 config.json」
+- 🏷️ **多版本支持**：同一库可同时保存多个版本，查询时可指定版本，默认返回最新
 
 ## 快速开始
 
@@ -72,25 +73,43 @@ npm run inspect
 
 | 工具名 | 参数 | 作用 |
 |--------|------|------|
-| `list_libraries` | 无 | 列出所有库的 id、名称、简介、标签、版本 |
-| `get_library_info` | `libraryId`（必填） | 返回指定库的能力概述（Markdown），含核心能力、适用场景 |
-| `get_usage_guide` | `libraryId`（必填）、`topic`（可选） | 返回使用方法与代码示例；提供 topic 时仅返回相关章节 |
-| `search_libraries` | `query`（必填） | 按关键词在名称、简介、标签中搜索，返回匹配的库列表 |
+| `list_libraries` | 无 | 列出所有库的 id、名称、简介、标签、**所有可用版本**、最新版本 |
+| `get_library_info` | `libraryId`（必填）、`version`（可选） | 返回指定库的能力概述（Markdown）；不传 version 返回最新版本 |
+| `get_usage_guide` | `libraryId`（必填）、`version`（可选）、`topic`（可选） | 返回使用方法与代码示例；不传 version 返回最新版本；提供 topic 时仅返回相关章节 |
+| `search_libraries` | `query`（必填） | 按关键词在名称、简介、标签中搜索，返回匹配的库列表（含可用版本） |
+
+> **版本解析规则**：`version` 参数不传时，自动返回语义化最新的版本（如 `2.0.0` > `1.0.0`）。
+> 传入精确版本号则返回对应版本；版本不存在则返回错误并列出可用版本。
 
 ## 添加新的开发库
 
 添加一个企业私有库只需 3 步：
 
-### 第 1 步：创建库文件夹
+### 第 1 步：创建库文件夹与版本子文件夹
 
-在 `libraries/` 下新建一个以库 id 命名的文件夹，例如 `my-utils/`。
+在 `libraries/` 下新建一个以库 id 命名的文件夹，再在其中按版本号建子文件夹：
 
-### 第 2 步：编写两个 Markdown 文档
+```
+libraries/
+└── my-utils/
+    ├── 1.0.0/
+    │   ├── info.md
+    │   └── usage.md
+    └── 2.1.0/
+        ├── info.md
+        └── usage.md
+```
+
+> 同一库可保存多个版本；若只需单版本，放一个版本子文件夹即可。
+
+### 第 2 步：编写 Markdown 文档
+
+每个版本文件夹下放两个文件：
 
 **`info.md`** — 能力概述（这个库能做什么）：
 
 ```markdown
-# My Utils
+# My Utils v1.0.0
 
 ## 简介
 一句话描述这个库的用途。
@@ -111,7 +130,7 @@ npm run inspect
 # My Utils — 使用方法
 
 ## 安装
-npm install @my-org/my-utils
+npm install @my-org/my-utils@1.0.0
 
 ## 基本用法
 （代码示例）
@@ -123,11 +142,11 @@ npm install @my-org/my-utils
 （FAQ）
 ```
 
-> 参考 `libraries/example-lib/` 下的示例文件了解完整格式。
+> 参考 `libraries/example-lib/` 下各版本的示例文件了解完整格式。
 
 ### 第 3 步：在 config.json 中注册
 
-编辑 `libraries/config.json`，在 `libraries` 数组中添加条目：
+编辑 `libraries/config.json`，在 `libraries` 数组中添加条目，`versions` 数组列出所有版本：
 
 ```json
 {
@@ -135,9 +154,18 @@ npm install @my-org/my-utils
   "name": "My Utils",
   "description": "内部通用工具函数库",
   "tags": ["工具", "内部"],
-  "version": "2.1.0",
-  "infoDoc": "my-utils/info.md",
-  "usageDoc": "my-utils/usage.md"
+  "versions": [
+    {
+      "version": "1.0.0",
+      "infoDoc": "my-utils/1.0.0/info.md",
+      "usageDoc": "my-utils/1.0.0/usage.md"
+    },
+    {
+      "version": "2.1.0",
+      "infoDoc": "my-utils/2.1.0/info.md",
+      "usageDoc": "my-utils/2.1.0/usage.md"
+    }
+  ]
 }
 ```
 
@@ -153,12 +181,16 @@ mcp/
 ├── src/
 │   ├── index.ts            # 入口：创建 MCP Server，启动 stdio 传输
 │   ├── tools.ts            # 4 个工具的定义与 handler
-│   └── libraryLoader.ts    # 读取 config.json，加载 Markdown 文档
+│   └── libraryLoader.ts    # 读取 config.json，加载 Markdown，版本解析
 ├── libraries/
 │   ├── config.json         # 库注册表（索引）
 │   └── example-lib/        # 示例库（格式模板）
-│       ├── info.md         # 能力概述
-│       └── usage.md        # 使用方法
+│       ├── 1.0.0/
+│       │   ├── info.md     # v1.0.0 能力概述
+│       │   └── usage.md    # v1.0.0 使用方法
+│       └── 2.0.0/
+│           ├── info.md     # v2.0.0 能力概述
+│           └── usage.md    # v2.0.0 使用方法
 └── dist/                   # 编译输出（npm run build 后生成）
 ```
 

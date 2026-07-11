@@ -4,7 +4,17 @@ import { fileURLToPath } from "node:url";
 
 // ── 类型定义 ──────────────────────────────────────────────
 
-/** 库注册表中的单个库条目 */
+/** 库的某个版本条目 */
+export interface VersionEntry {
+  /** 语义化版本号，如 "1.0.0" */
+  version: string;
+  /** 能力概述文档（相对 libraries/ 的路径） */
+  infoDoc: string;
+  /** 使用方法文档（相对 libraries/ 的路径） */
+  usageDoc: string;
+}
+
+/** 库注册表中的单个库条目（可包含多个版本） */
 export interface LibraryEntry {
   /** 唯一标识，用于工具调用时引用 */
   id: string;
@@ -14,12 +24,8 @@ export interface LibraryEntry {
   description: string;
   /** 标签，便于分类和搜索 */
   tags: string[];
-  /** 版本号 */
-  version: string;
-  /** 能力概述文档（相对 libraries/ 的路径） */
-  infoDoc: string;
-  /** 使用方法文档（相对 libraries/ 的路径） */
-  usageDoc: string;
+  /** 该库的所有版本 */
+  versions: VersionEntry[];
 }
 
 /** 注册表结构 */
@@ -33,7 +39,10 @@ export interface LibrarySummary {
   name: string;
   description: string;
   tags: string[];
-  version: string;
+  /** 所有可用版本号 */
+  versions: string[];
+  /** 解析出的最新版本号 */
+  latestVersion: string;
 }
 
 // ── 路径解析 ──────────────────────────────────────────────
@@ -77,15 +86,10 @@ export function loadRegistry(): Registry {
 
 /**
  * 获取所有库的摘要列表（不读取 Markdown 正文，速度快）。
+ * 每个库返回所有可用版本号及解析出的最新版本号。
  */
 export function listLibraries(): LibrarySummary[] {
-  return loadRegistry().libraries.map((lib) => ({
-    id: lib.id,
-    name: lib.name,
-    description: lib.description,
-    tags: lib.tags,
-    version: lib.version,
-  }));
+  return loadRegistry().libraries.map(toSummary);
 }
 
 /**
@@ -96,18 +100,34 @@ export function findLibrary(libraryId: string): LibraryEntry | null {
 }
 
 /**
- * 读取指定库的能力概述文档（info.md）。
- * 返回 Markdown 原文；若文档缺失则返回友好的错误提示。
+ * 获取指定库的所有版本号列表。
+ * 库不存在时返回 null。
  */
-export function getLibraryInfo(libraryId: string): string {
+export function listVersions(libraryId: string): string[] | null {
+  const lib = findLibrary(libraryId);
+  return lib ? lib.versions.map((v) => v.version) : null;
+}
+
+/**
+ * 读取指定库的能力概述文档（info.md）。
+ *
+ * @param libraryId 库 id
+ * @param version   可选版本号；不传或传空则返回最新版本（按 semver 比较）
+ */
+export function getLibraryInfo(libraryId: string, version?: string): string {
   const lib = findLibrary(libraryId);
   if (!lib) {
     return `错误: 找不到 ID 为 "${libraryId}" 的库。请先调用 list_libraries 查看可用的库。`;
   }
 
-  const docPath = join(LIBRARIES_DIR, lib.infoDoc);
+  const versionEntry = resolveVersion(lib, version);
+  if (!versionEntry) {
+    return `错误: 库 "${lib.name}" 不存在版本 "${version}"。可用版本: ${lib.versions.map((v) => v.version).join(", ")}。`;
+  }
+
+  const docPath = join(LIBRARIES_DIR, versionEntry.infoDoc);
   if (!existsSync(docPath)) {
-    return `错误: 库 "${lib.name}" 的能力概述文档缺失（期望路径: ${lib.infoDoc}）。`;
+    return `错误: 库 "${lib.name}" v${versionEntry.version} 的能力概述文档缺失（期望路径: ${versionEntry.infoDoc}）。`;
   }
 
   return readFileSync(docPath, "utf-8");
@@ -117,16 +137,29 @@ export function getLibraryInfo(libraryId: string): string {
  * 读取指定库的使用方法文档（usage.md）。
  * 若提供 topic 参数，会尝试从文档中提取与该 topic 相关的章节
  * （匹配 Markdown 标题行），返回相关片段；否则返回全文。
+ *
+ * @param libraryId 库 id
+ * @param version   可选版本号；不传或传空则返回最新版本
+ * @param topic     可选主题关键词，仅返回文档中相关的章节
  */
-export function getUsageGuide(libraryId: string, topic?: string): string {
+export function getUsageGuide(
+  libraryId: string,
+  version?: string,
+  topic?: string
+): string {
   const lib = findLibrary(libraryId);
   if (!lib) {
     return `错误: 找不到 ID 为 "${libraryId}" 的库。请先调用 list_libraries 查看可用的库。`;
   }
 
-  const docPath = join(LIBRARIES_DIR, lib.usageDoc);
+  const versionEntry = resolveVersion(lib, version);
+  if (!versionEntry) {
+    return `错误: 库 "${lib.name}" 不存在版本 "${version}"。可用版本: ${lib.versions.map((v) => v.version).join(", ")}。`;
+  }
+
+  const docPath = join(LIBRARIES_DIR, versionEntry.usageDoc);
   if (!existsSync(docPath)) {
-    return `错误: 库 "${lib.name}" 的使用方法文档缺失（期望路径: ${lib.usageDoc}）。`;
+    return `错误: 库 "${lib.name}" v${versionEntry.version} 的使用方法文档缺失（期望路径: ${versionEntry.usageDoc}）。`;
   }
 
   const content = readFileSync(docPath, "utf-8");
@@ -145,17 +178,15 @@ export function getUsageGuide(libraryId: string, topic?: string): string {
   );
 
   if (matched.length === 0) {
-    return `未在 "${lib.name}" 的使用方法文档中找到与 "${topic}" 相关的内容。\n\n以下是完整文档供参考：\n\n${content}`;
+    return `未在 "${lib.name}" v${versionEntry.version} 的使用方法文档中找到与 "${topic}" 相关的内容。\n\n以下是完整文档供参考：\n\n${content}`;
   }
 
-  return matched
-    .map((s) => `${s.heading}\n${s.body}`)
-    .join("\n\n---\n\n");
+  return matched.map((s) => `${s.heading}\n${s.body}`).join("\n\n---\n\n");
 }
 
 /**
  * 按关键词搜索库（匹配 id、name、description、tags）。
- * 返回匹配的库摘要列表。
+ * 返回匹配的库摘要列表（含所有版本信息）。
  */
 export function searchLibraries(query: string): LibrarySummary[] {
   const keyword = query.toLowerCase().trim();
@@ -165,23 +196,12 @@ export function searchLibraries(query: string): LibrarySummary[] {
 
   return loadRegistry().libraries
     .filter((lib) => {
-      const haystack = [
-        lib.id,
-        lib.name,
-        lib.description,
-        ...lib.tags,
-      ]
+      const haystack = [lib.id, lib.name, lib.description, ...lib.tags]
         .join(" ")
         .toLowerCase();
       return haystack.includes(keyword);
     })
-    .map((lib) => ({
-      id: lib.id,
-      name: lib.name,
-      description: lib.description,
-      tags: lib.tags,
-      version: lib.version,
-    }));
+    .map(toSummary);
 }
 
 // ── 内部工具 ──────────────────────────────────────────────
@@ -226,4 +246,78 @@ function extractSections(content: string): MarkdownSection[] {
   }
 
   return sections;
+}
+
+/**
+ * 将库条目转为摘要（含版本列表与最新版本号）。
+ */
+function toSummary(lib: LibraryEntry): LibrarySummary {
+  return {
+    id: lib.id,
+    name: lib.name,
+    description: lib.description,
+    tags: lib.tags,
+    versions: lib.versions.map((v) => v.version),
+    latestVersion: pickLatest(lib.versions.map((v) => v.version)),
+  };
+}
+
+/**
+ * 从库的版本列表中解析出用户请求的版本。
+ *
+ * - 不传 version 或为空字符串 → 返回最新版本（semver 比较）
+ * - 传了精确版本号 → 返回匹配项
+ * - 传了不存在的版本 → 返回 null
+ */
+function resolveVersion(
+  lib: LibraryEntry,
+  version?: string
+): VersionEntry | null {
+  if (!version || version.trim() === "") {
+    // 返回最新版本
+    const latestVersion = pickLatest(lib.versions.map((v) => v.version));
+    return (
+      lib.versions.find((v) => v.version === latestVersion) ?? lib.versions[0] ?? null
+    );
+  }
+
+  return (
+    lib.versions.find((v) => v.version === version) ?? null
+  );
+}
+
+/**
+ * 从一组版本号中选出最新的（按 semver 风格比较）。
+ * 版本号格式如 "1.2.3"，按主.次.修订逐段数值比较。
+ * 无法解析的版本视为 0.0.0。
+ */
+function pickLatest(versions: string[]): string {
+  if (versions.length === 0) return "";
+  return [...versions].sort((a, b) => compareSemver(b, a))[0];
+}
+
+/**
+ * 语义化版本比较。
+ * @returns 负数 a<b、0 相等、正数 a>b
+ */
+function compareSemver(a: string, b: string): number {
+  const pa = parseSemver(a);
+  const pb = parseSemver(b);
+  for (let i = 0; i < 3; i++) {
+    if (pa[i] !== pb[i]) return pa[i] - pb[i];
+  }
+  return 0;
+}
+
+/**
+ * 将版本字符串解析为长度为 3 的数字数组。
+ * "1.2.3" → [1, 2, 3]，"2.0" → [2, 0, 0]，无效输入 → [0, 0, 0]。
+ */
+function parseSemver(version: string): [number, number, number] {
+  const parts = version.split(".").map((s) => parseInt(s, 10));
+  return [
+    Number.isNaN(parts[0]) ? 0 : parts[0],
+    Number.isNaN(parts[1]) ? 0 : parts[1],
+    Number.isNaN(parts[2]) ? 0 : parts[2],
+  ];
 }

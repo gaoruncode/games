@@ -3,11 +3,20 @@
     {
       "id": "example-lib",
       "name": "示例开发库",
-      "description": "一个用于演示知识库格式的示例库，展示如何编写能力概述与使用方法文档",
+      "description": "一个用于演示知识库多版本格式的示例库，展示如何编写能力概述与使用方法文档",
       "tags": ["示例", "工具", "演示"],
-      "version": "1.0.0",
-      "infoDoc": "example-lib/info.md",
-      "usageDoc": "example-lib/usage.md"
+      "versions": [
+        {
+          "version": "1.0.0",
+          "infoDoc": "example-lib/1.0.0/info.md",
+          "usageDoc": "example-lib/1.0.0/usage.md"
+        },
+        {
+          "version": "2.0.0",
+          "infoDoc": "example-lib/2.0.0/info.md",
+          "usageDoc": "example-lib/2.0.0/usage.md"
+        }
+      ]
     }
   ]
 }
