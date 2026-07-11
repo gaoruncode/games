@@ -1,0 +1,27 @@
+{
+  "name": "devlib-kb",
+  "version": "1.0.0",
+  "description": "企业私有开发库知识库 MCP 服务 — 让 LLM 查询开发库能力与使用方法",
+  "type": "module",
+  "main": "dist/index.js",
+  "bin": {
+    "devlib-kb": "dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "dev": "tsx src/index.ts",
+    "inspect": "npx @modelcontextprotocol/inspector node dist/index.js"
+  },
+  "keywords": ["mcp", "library", "knowledge-base", "model-context-protocol"],
+  "license": "MIT",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.1",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}

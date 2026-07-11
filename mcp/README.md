@@ -1,0 +1,174 @@
+# 开发库知识库 MCP 服务 (devlib-kb)
+
+一个基于 [Model Context Protocol](https://modelcontextprotocol.io/) 的本地知识库服务，让 LLM 能够查询企业私有开发库的**能力概述**与**使用方法**。
+
+所有知识内容以 Markdown 文档形式本地存储，纯本地运行，无网络依赖。
+
+## 特性
+
+- 🔒 **纯本地**：知识内容打包在 `libraries/` 目录，适合企业私有资源
+- 📝 **自然语言友好**：知识用 Markdown 编写，LLM 原生理解，编写维护直观
+- 🔌 **标准 MCP**：基于官方 TypeScript SDK，stdio 传输，可被 ZCode / Claude Desktop 等客户端直接调用
+- 🔧 **4 个工具**：列出库、查能力、查用法、搜索库
+- 📦 **零代码扩展**：添加新库只需「建文件夹 + 写两个 md + 改 config.json」
+
+## 快速开始
+
+### 1. 安装依赖 & 编译
+
+```bash
+cd mcp
+npm install
+npm run build
+```
+
+### 2. 运行
+
+```bash
+# 编译后运行
+npm start
+
+# 或开发期直接用 tsx 运行（免编译）
+npm run dev
+```
+
+### 3. 用 MCP Inspector 调试（可选）
+
+```bash
+npm run inspect
+```
+
+这会启动一个 Web 界面，可以手动调用各个工具查看返回结果。
+
+## 在 ZCode 中配置
+
+在 ZCode 的 MCP 配置中添加：
+
+```json
+{
+  "mcpServers": {
+    "devlib-kb": {
+      "command": "node",
+      "args": ["C:\\Users\\Administrator\\Desktop\\games\\mcp\\dist\\index.js"]
+    }
+  }
+}
+```
+
+开发期也可用 `npx tsx` 免编译运行：
+
+```json
+{
+  "mcpServers": {
+    "devlib-kb": {
+      "command": "npx",
+      "args": ["tsx", "C:\\Users\\Administrator\\Desktop\\games\\mcp\\src\\index.ts"]
+    }
+  }
+}
+```
+
+## 暴露的工具
+
+| 工具名 | 参数 | 作用 |
+|--------|------|------|
+| `list_libraries` | 无 | 列出所有库的 id、名称、简介、标签、版本 |
+| `get_library_info` | `libraryId`（必填） | 返回指定库的能力概述（Markdown），含核心能力、适用场景 |
+| `get_usage_guide` | `libraryId`（必填）、`topic`（可选） | 返回使用方法与代码示例；提供 topic 时仅返回相关章节 |
+| `search_libraries` | `query`（必填） | 按关键词在名称、简介、标签中搜索，返回匹配的库列表 |
+
+## 添加新的开发库
+
+添加一个企业私有库只需 3 步：
+
+### 第 1 步：创建库文件夹
+
+在 `libraries/` 下新建一个以库 id 命名的文件夹，例如 `my-utils/`。
+
+### 第 2 步：编写两个 Markdown 文档
+
+**`info.md`** — 能力概述（这个库能做什么）：
+
+```markdown
+# My Utils
+
+## 简介
+一句话描述这个库的用途。
+
+## 核心能力
+| 能力 | 说明 |
+|------|------|
+| ... | ... |
+
+## 适用场景
+- 场景一
+- 场景二
+```
+
+**`usage.md`** — 使用方法（怎么用）：
+
+```markdown
+# My Utils — 使用方法
+
+## 安装
+npm install @my-org/my-utils
+
+## 基本用法
+（代码示例）
+
+## API 参考
+（各函数的签名、参数、返回值）
+
+## 常见问题
+（FAQ）
+```
+
+> 参考 `libraries/example-lib/` 下的示例文件了解完整格式。
+
+### 第 3 步：在 config.json 中注册
+
+编辑 `libraries/config.json`，在 `libraries` 数组中添加条目：
+
+```json
+{
+  "id": "my-utils",
+  "name": "My Utils",
+  "description": "内部通用工具函数库",
+  "tags": ["工具", "内部"],
+  "version": "2.1.0",
+  "infoDoc": "my-utils/info.md",
+  "usageDoc": "my-utils/usage.md"
+}
+```
+
+重启 MCP 服务即可生效，无需修改任何代码。
+
+## 项目结构
+
+```
+mcp/
+├── package.json
+├── tsconfig.json
+├── README.md
+├── src/
+│   ├── index.ts            # 入口：创建 MCP Server，启动 stdio 传输
+│   ├── tools.ts            # 4 个工具的定义与 handler
+│   └── libraryLoader.ts    # 读取 config.json，加载 Markdown 文档
+├── libraries/
+│   ├── config.json         # 库注册表（索引）
+│   └── example-lib/        # 示例库（格式模板）
+│       ├── info.md         # 能力概述
+│       └── usage.md        # 使用方法
+└── dist/                   # 编译输出（npm run build 后生成）
+```
+
+## 技术栈
+
+- Node.js + TypeScript（ES2022、NodeNext 模块）
+- `@modelcontextprotocol/sdk`（官方 MCP TypeScript SDK）
+- `zod`（参数校验）
+- stdio 传输
+
+## 许可证
+
+MIT
