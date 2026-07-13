@@ -1,9 +1,9 @@
 # LLD — 开发库知识库 MCP 服务 (devlib-kb)
 
 > **文档类型**：低层设计 (Low-Level Design)
-> **版本**：1.0
-> **日期**：2026-07-11
-> **状态**：已实现
+> **版本**：3.0
+> **日期**：2026-07-13
+> **状态**：已实现（v3：包不带文档，配置显式化，本地/HTTP 双数据源）
 
 ---
 
@@ -11,27 +11,24 @@
 
 ```
 mcp/
-├── package.json                  # 项目配置、依赖、脚本
-├── tsconfig.json                 # TypeScript 编译配置
+├── package.json                        # name=devlib-kb, version=3.0.0; files=[dist,README,config.example]
+├── tsconfig.json                       # TypeScript 编译配置（types:["node"]）
 ├── .gitignore
 ├── README.md
+├── devlib-kb.config.example.json       # 配置文件模板（随包发布，供复制）
 ├── docs/
-│   ├── HLD.md                    # 高层设计文档
-│   └── LLD.md                    # 本文档
+│   ├── HLD.md                          # 高层设计文档
+│   └── LLD.md                          # 本文档
+├── scripts/
+│   └── seed-kb.ts                      # 首次部署：把源码内 libraries/ 种子拷到 kbDir
 ├── src/
-│   ├── index.ts                  # 入口：McpServer 创建 + 工具注册 + stdio 启动
-│   ├── tools.ts                  # 4 个工具的定义、schema、handler、输出格式化
-│   └── libraryLoader.ts          # 数据层：注册表读取、文档加载、版本解析、搜索
-├── libraries/
-│   ├── config.json               # 库注册表（索引）
-│   └── example-lib/              # 示例库
-│       ├── 1.0.0/
-│       │   ├── info.md
-│       │   └── usage.md
-│       └── 2.0.0/
-│           ├── info.md
-│           └── usage.md
-└── dist/                         # 编译输出 (gitignore)
+│   ├── index.ts                        # 入口：McpServer 创建 + 工具注册 + stdio 启动
+│   ├── tools.ts                        # 4 个工具的定义、schema、handler（全部 await loader）
+│   └── libraryLoader.ts                # 配置解析（CLI>env>file）+ 本地 readFileSync / HTTP fetch
+├── libraries/                          # ★仅源码仓库可见，不入 npm 包；用作 seed 源
+│   ├── config.json                     # 库注册表（索引）
+│   └── example-lib/{1.0.0,2.0.0}/{info.md,usage.md}
+└── dist/                               # 编译输出（gitignore），npm publish 会带
 ```
 
 ---
@@ -164,31 +161,64 @@ function textContent(text: string): { content: [{ type: "text", text: string }] 
 
 #### 职责
 
-- 从磁盘读取 `config.json` 注册表
+- **启动时解析配置**：CLI > env > 配置文件（`devlib-kb.config.json`，cwd）三层优先级
+- 三者都未给 → `process.exit(1)`（fail-fast，stderr 给明确提示）
+- `kbDir` 与 `kbUrl` 互斥；`kbDir` 必须绝对路径且存在，否则 exit 1
+- 选定 `kbDir` → 本地 `readFileSync`；选定 `kbUrl` → HTTP `fetch`
 - 按 libraryId 查找库条目
 - 按 version 解析具体版本（支持 semver 比较）
 - 加载 Markdown 文档全文
 - 按 topic 提取文档章节
 - 按关键词搜索库
 
-#### 路径解析
+#### 配置解析与数据源路由
 
 ```typescript
-const __filename = fileURLToPath(import.meta.url);
-const __dirname  = dirname(__filename);
-const PROJECT_ROOT = resolve(__dirname, "..");
-const LIBRARIES_DIR = join(PROJECT_ROOT, "libraries");
-const CONFIG_PATH   = join(LIBRARIES_DIR, "config.json");
+// 服务端配置文件（cwd/devlib-kb.config.json）字段
+interface DevlibKbConfig {
+  kbDir?: string;   // 本地 KB 目录（绝对路径）
+  kbUrl?: string;   // 远程 HTTP KB URL
+}
+
+// 三层优先级合并：CLI > env > configFile
+function resolveSource(): { source: Source; origin: string } {
+  const cli = parseCliArgs();                       // --kb-dir= / --kb-url=
+  const file = loadConfigFile();                   // cwd/devlib-kb.config.json
+  const env = { kbDir: process.env.DEVLIB_KB_DIR, kbUrl: process.env.DEVLIB_KB_URL };
+
+  const url = cli.kbUrl ?? env.kbUrl ?? file.kbUrl;  // 同字段内 CLI>env>file
+  const dir = cli.kbDir ?? env.kbDir ?? file.kbDir;
+
+  if (url && dir) throw new Error("KB 配置冲突：kbUrl 与 kbDir 互斥");
+  if (url)  return { source: { kind: "remote", url }, origin: `URL via ${originOf(url)}` };
+  if (dir)  {
+    if (!isAbsolute(dir)) throw new Error("kbDir 必须绝对路径");
+    if (!existsSync(dir)) throw new Error("kbDir 目录不存在");
+    return { source: { kind: "local", dir: resolve(dir) }, origin: `dir via ${originOf(dir)}` };
+  }
+  throw new Error("未配置 KB 数据源 …");  // → 调用方 catch 后 process.exit(1)
+}
+
+// I/O 抽象：根据 source.kind 走本地或 HTTP
+async function readText(relPath: string): Promise<string> {
+  if (source.kind === "remote") {
+    const headers = token ? { Authorization: `Bearer ${token}` } : {};
+    const res = await fetch(buildUrl(relPath), { headers });
+    if (!res.ok) throw new Error(`GET ${url} → ${res.status}`);
+    return res.text();
+  }
+  return readFileSync(join(source.dir, relPath), "utf-8");
+}
 ```
 
-`PROJECT_ROOT` 始终指向 `package.json` 所在目录。无论通过 `node dist/index.js`（编译后）还是 `tsx src/index.ts`（开发期）运行，路径都正确。
+> v3 与 v2 的核心差异：v2 把 `libraries/` 路径写死为包内 `PROJECT_ROOT/libraries`（默认读包内）；v3 **不读包内任何路径**，`kbDir` 必须由配置显式给出，且必须是绝对路径。npm 包不再携带 `libraries/`。
 
 #### 类型定义
 
 ```typescript
 interface VersionEntry {
   version: string;      // 语义化版本号 "1.0.0"
-  infoDoc: string;      // info.md 相对路径
+  infoDoc: string;      // info.md 相对路径（本地 kbDir 或远程 kbUrl 通用）
   usageDoc: string;     // usage.md 相对路径
 }
 
@@ -219,28 +249,35 @@ interface MarkdownSection {       // 内部：文档分节
 }
 ```
 
-#### 导出函数
+#### 导出函数（全部 async）
 
 | 函数 | 签名 | 说明 |
 |------|------|------|
-| `loadRegistry` | `() => Registry` | 读取并解析 config.json；文件不存在或格式错误时抛异常 |
-| `listLibraries` | `() => LibrarySummary[]` | 返回所有库摘要（含版本列表与最新版本），不读取 md 正文 |
-| `findLibrary` | `(libraryId: string) => LibraryEntry \| null` | 按 id 查找库条目 |
-| `listVersions` | `(libraryId: string) => string[] \| null` | 获取库的所有版本号 |
-| `getLibraryInfo` | `(libraryId: string, version?: string) => string` | 返回 info.md 内容；库/版本不存在或文档缺失时返回错误提示文本 |
-| `getUsageGuide` | `(libraryId: string, version?: string, topic?: string) => string` | 返回 usage.md 内容；支持 topic 章节过滤 |
-| `searchLibraries` | `(query: string) => LibrarySummary[]` | 按关键词搜索，匹配 id/name/description/tags |
+| `loadRegistry` | `() => Promise<Registry>` | 按数据源读取并解析 config.json；不可达或格式错误时抛异常 |
+| `listLibraries` | `() => Promise<LibrarySummary[]>` | 返回所有库摘要（含版本列表与最新版本），不读取 md 正文 |
+| `findLibrary` | `(libraryId: string) => Promise<LibraryEntry \| null>` | 按 id 查找库条目 |
+| `listVersions` | `(libraryId: string) => Promise<string[] \| null>` | 获取库的所有版本号 |
+| `getLibraryInfo` | `(libraryId: string, version?: string) => Promise<string>` | 返回 info.md 内容；库/版本不存在或文档缺失时返回错误提示文本 |
+| `getUsageGuide` | `(libraryId: string, version?: string, topic?: string) => Promise<string>` | 返回 usage.md 内容；支持 topic 章节过滤 |
+| `searchLibraries` | `(query: string) => Promise<LibrarySummary[]>` | 按关键词搜索，匹配 id/name/description/tags |
 
 #### 内部函数
 
 | 函数 | 签名 | 说明 |
 |------|------|------|
+| `loadConfigFile` | `() => DevlibKbConfig` | 读取 cwd 下 `devlib-kb.config.json`；不存在/损坏返回 `{}` |
+| `parseCliArgs` | `() => CliArgs` | 解析 `--kb-dir=` / `--kb-url=` |
+| `resolveSource` | `() => { source: Source; origin: string }` | 三层合并（CLI>env>file），互斥校验，未配置抛错 |
+| `readText` | `(relPath: string) => Promise<string>` | I/O 抽象：根据 source.kind 走本地 readFileSync 或 HTTP fetch |
+| `readJSON` | `(relPath: string) => Promise<T>` | 包装 readText + JSON.parse |
+| `buildRemoteUrl` | `(relPath: string) => string` | 拼接 kbUrl + relPath，处理末尾斜杠 |
 | `extractSections` | `(content: string) => MarkdownSection[]` | 按 Markdown 标题行（`#{1,6}`）拆分文档为章节 |
 | `toSummary` | `(lib: LibraryEntry) => LibrarySummary` | 将 LibraryEntry 转为摘要，附带版本列表与最新版本 |
 | `resolveVersion` | `(lib: LibraryEntry, version?: string) => VersionEntry \| null` | 版本解析：空则返回最新，精确匹配则返回对应版本 |
 | `pickLatest` | `(versions: string[]) => string` | 从版本号数组中选出最新的（semver 降序排列取第一个） |
 | `compareSemver` | `(a: string, b: string) => number` | 语义化版本比较，返回负/零/正 |
 | `parseSemver` | `(version: string) => [number, number, number]` | 解析版本号为三元组，无效输入视为 `[0, 0, 0]` |
+| `seedLocalKbDirIfEmpty` | `() => { seeded: boolean; reason?: string }` | dev-time 辅助：把包内 libraries/ 种子拷到 `DEVLIB_KB_DIR`（仅源码态有效） |
 
 #### 关键算法
 
@@ -307,16 +344,18 @@ pickLatest(versions):
 |------|----------|
 | 库不存在 | `错误: 找不到 ID 为 "xxx" 的库。请先调用 list_libraries 查看可用的库。` |
 | 版本不存在 | `错误: 库 "XXX" 不存在版本 "x.x.x"。可用版本: 1.0.0, 2.0.0。` |
-| info.md 缺失 | `错误: 库 "XXX" v1.0.0 的能力概述文档缺失（期望路径: xxx）。` |
-| usage.md 缺失 | `错误: 库 "XXX" v1.0.0 的使用方法文档缺失（期望路径: xxx）。` |
+| 文档缺失（本地模式） | `错误: 库 "XXX" v1.0.0 的能力概述文档加载失败（本地目录: <abs path>/<rel>）: <原因>` |
+| 文档缺失（HTTP 模式） | `错误: 库 "XXX" v1.0.0 的能力概述文档加载失败（远端 KB: <url>/<rel>）: <原因>` |
 
 `loadRegistry` 则**抛异常**（在服务启动或首次调用时触发，属于配置级错误）：
 
 | 场景 | 异常消息 |
 |------|----------|
-| config.json 不存在 | `库注册表不存在: <路径>\n请创建 libraries/config.json...` |
-| JSON 解析失败 | `config.json 解析失败: <错误详情>` |
+| config.json 不可达 | `库注册表加载失败（<SOURCE_DESC>/config.json）: <网络或磁盘错误>` |
+| JSON 解析失败 | （同上，加载失败） |
 | 缺少 libraries 数组 | `config.json 格式错误: 缺少 "libraries" 数组` |
+
+`SOURCE_DESC` 在启动时确定（`"本地目录: <abs path>"` 或 `"远端 KB: <url>"`）。
 
 ---
 
@@ -413,16 +452,24 @@ pickLatest(versions):
 | `outDir` | `dist` | 输出目录 |
 | `strict` | `true` | 严格类型检查 |
 | `resolveJsonModule` | `true` | 允许 import JSON（备用） |
+| `types` | `["node"]` | 显式声明 Node 类型，消除 IDE 的 `process` 未定义告警 |
 
 ### 4.2 package.json 关键配置
 
 | 配置项 | 值 |
 |--------|----|
 | `type` | `"module"` — ESM 模块 |
+| `version` | `"3.0.0"` |
+| `files` | `["dist", "README.md", "devlib-kb.config.example.json"]` — **不含 libraries/** |
+| `bin` | `{ "devlib-kb": "dist/index.js" }` — `npx -y devlib-kb` 入口 |
 | `scripts.build` | `tsc` |
 | `scripts.start` | `node dist/index.js` |
 | `scripts.dev` | `tsx src/index.ts` |
+| `scripts.seed` | `tsx scripts/seed-kb.ts` — 首次部署拷贝种子到 kbDir |
 | `scripts.inspect` | `npx @modelcontextprotocol/inspector node dist/index.js` |
+| `scripts.pack:dry` | `npm pack --dry-run` — 预览发布包内容 |
+| `scripts.inspect:remote` | `npx @modelcontextprotocol/inspector node dist/index.js -- --kb-url=http://localhost:8123` |
+| `scripts.pack:dry` | `npm pack --dry-run` — 预览发布包内容 |
 
 ### 4.3 依赖
 
@@ -456,28 +503,85 @@ import { listLibraries } from "./libraryLoader.js";
 
 ### 5.1 设计
 
-所有数据读取函数（`loadRegistry`、`getLibraryInfo`、`getUsageGuide`）均使用 `readFileSync` **同步从磁盘读取**，不维护任何内存缓存。
+所有数据读取函数（`loadRegistry`、`getLibraryInfo`、`getUsageGuide`）**不维护任何内存缓存**，每次调用都实时从数据源（本地 `readFileSync` 或 HTTP `fetch`）拉取最新内容。
 
 ### 5.2 效果
 
 | 操作 | 是否需要重启 | 说明 |
 |------|-------------|------|
-| 修改 config.json | 否 | 下次调用 `loadRegistry()` 时读取新内容 |
-| 修改 info.md / usage.md | 否 | 下次调用 `getLibraryInfo()` / `getUsageGuide()` 时读取新内容 |
+| 修改 kbDir 下的 `config.json` | 否 | 下次调用 `loadRegistry()` 时读取新内容 |
+| 修改 kbDir 下的 `info.md` / `usage.md` | 否 | 下次调用 `getLibraryInfo()` / `getUsageGuide()` 时读取新内容 |
 | 新增库文件夹 + 注册 | 否 | 下次 `list_libraries` 即可见 |
-| 修改 src/ 下 TypeScript 代码 | 是 | 需 `npm run build` 后重启进程 |
+| 修改 kbUrl 指向的 KB 服务端文件 | 否 | 下次调用 HTTP GET 即可见 |
+| **改 `devlib-kb.config.json`（切换 kbDir/kbUrl）** | **是** | 配置在启动时解析，运行时不变；需重启进程 |
+| 修改 src/ 下 TypeScript 代码 | 是 | 需 `npm run build` + 重启（重发 npm 包时） |
 
 ### 5.3 性能考量
 
-- 每次工具调用读取一次 `config.json`（小文件，通常 < 10KB）和至多一个 md 文件
-- 知识库规模在数百库以内时，磁盘 IO 开销可忽略（单次 readFileSync 耗时 < 1ms）
-- 如未来知识库规模显著增长，可引入文件 mtime 缓存策略（当前不需要）
+- 本地模式（kbDir）：每次工具调用一次 `readFileSync`，毫秒级
+- HTTP 模式（kbUrl）：每次一次 HTTP GET；大流量时在 KB 服务端做响应缓存
+- 无内存缓存保留热重载优势，详见 [§6 数据源模式选择](#6-数据源模式选择)
 
 ---
 
-## 6. 测试策略
+## 6. 数据源模式选择
 
-### 6.1 已验证场景
+v3 两种数据源的核心取舍：**节省网络 vs 多 agent 共享实时同步**。两种都需显式配置（无隐式默认）。
+
+### 6.1 本地目录模式（kbDir，推荐用于：单一 KB，无频繁更新）
+
+```
+配置: devlib-kb.config.json → { "kbDir": "/var/lib/devlib-kb/libraries" }
+数据源: 本地目录 readFileSync
+```
+
+**优势**：
+
+- ✅ 工具调用零网络开销（最快）
+- ✅ 不依赖任何外部服务，离线可用
+- ✅ 安全隔离，知识内容不外传
+
+**代价**：
+
+- 多 agent 各自维护一份 kbDir 内容，不会自动同步（可用共享挂载/NFS 缓解）
+
+### 6.2 HTTP 远程模式（kbUrl，推荐用于：KB 频繁更新 / 多 agent 共享）
+
+```
+配置: devlib-kb.config.json → { "kbUrl": "https://kb.../libraries" }
+数据源: HTTP GET 远程 KB
+```
+
+**优势**：
+
+- KB 修改一次，全部 agent 立即看到
+- KB 服务端可独立加权限 / 鉴权
+- npm 包更新与 KB 更新完全解耦
+
+**代价**：
+
+- 每次工具调用都有 HTTP 请求
+- KB 服务需要在线可达
+
+### 6.3 选择决策树
+
+```
+KB 文档多久更新一次？
+│
+├─ 月级或更少 ────────────────────→ kbDir 本地模式
+│
+├─ 周级
+│   ├─ 所有 agent 共享同一份内容？ ──→ kbDir（共享挂载）或 kbUrl
+│   └─ 不同 agent 各自维护？ ──────→ kbDir 本地模式
+│
+└─ 日级或更频繁 ────────────────────→ kbUrl HTTP 模式
+```
+
+---
+
+## 7. 测试策略
+
+### 7.1 已验证场景
 
 通过 stdio 直接发送 JSON-RPC 消息进行端到端测试：
 
@@ -487,13 +591,20 @@ import { listLibraries } from "./libraryLoader.js";
 | `tools/list` | 4 个工具定义完整，schema 正确 |
 | `list_libraries` | 返回库列表含版本信息与最新版本标记 |
 | `get_library_info` 不传 version | 默认返回最新版本 (v2.0.0) |
-| `get_library_info` 指定 1.0.0 | 返回 v1.0.0 内容 |
+| `get_library_info` 指定 1.0.0 | 返回 v1.0.0 内容，且不含 v2 新增内容（如"管道式处理"） |
 | `get_library_info` 指定不存在版本 | 返回错误 + 可用版本列表 |
 | `get_usage_guide` + topic | 返回匹配章节 |
 | `search_libraries` | 关键词匹配 id/name/description/tags |
-| 热重载 | 同一进程中途修改 config.json，下次调用立即读取新内容 |
+| **未配置**（v3） | 无配置文件/CLI/env → 进程 exit 1，stderr 打印配置错误提示 |
+| **配置文件**（v3） | cwd 下 `devlib-kb.config.json` 含 kbDir → 正常启动，origin=config-file |
+| **kbDir 本地模式**（v3） | stderr 打印 "KB 数据源: 本地目录 ..."，工具调用走 readFileSync |
+| **kbUrl HTTP 模式**（v3） | stderr 打印 "KB 数据源: HTTP 远程拉取 ..."，工具调用走 fetch |
+| **优先级**（v3） | CLI > env > 配置文件；同字段高优先级覆盖低优先级 |
+| **互斥校验**（v3） | kbDir 与 kbUrl 同时给 → exit 1，提示冲突及各自来源 |
+| **kbDir 路径校验**（v3） | 相对路径或不存在 → exit 1 |
+| 热重载 | 同一进程中途修改 KB 内 config.json，下次调用立即读取新内容 |
 
-### 6.2 建议补充的测试
+### 7.2 建议补充的测试
 
 | 场景 | 方式 |
 |------|------|

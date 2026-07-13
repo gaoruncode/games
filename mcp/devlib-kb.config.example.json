@@ -1,0 +1,16 @@
+{
+  "_comment": "devlib-kb 服务配置文件 —— 放在 MCP 服务运行的 cwd 下。优先级最低；CLI/env 会覆盖本文件。",
+
+  "_examples": {
+    "kbDir_local": {
+      "kbDir": "/var/lib/devlib-kb/libraries"
+    },
+    "kbUrl_remote": {
+      "kbUrl": "https://kb.your-company.com/libraries"
+    }
+  },
+
+  "_note": "二选一。同时指定会启动失败。kbDir 必须为绝对路径。",
+
+  "kbDir": "/var/lib/devlib-kb/libraries"
+}

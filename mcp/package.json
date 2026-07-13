@@ -1,19 +1,32 @@
 {
   "name": "devlib-kb",
-  "version": "1.0.0",
-  "description": "企业私有开发库知识库 MCP 服务 — 让 LLM 查询开发库能力与使用方法",
+  "version": "3.0.0",
+  "description": "企业私有开发库知识库 MCP 服务 — 包不携带文档，需显式配置 KB 目录或远程 KB URL",
   "type": "module",
   "main": "dist/index.js",
   "bin": {
     "devlib-kb": "dist/index.js"
   },
+  "files": [
+    "dist",
+    "README.md",
+    "devlib-kb.config.example.json"
+  ],
   "scripts": {
     "build": "tsc",
     "start": "node dist/index.js",
     "dev": "tsx src/index.ts",
-    "inspect": "npx @modelcontextprotocol/inspector node dist/index.js"
+    "seed": "tsx scripts/seed-kb.ts",
+    "inspect": "npx @modelcontextprotocol/inspector node dist/index.js",
+    "pack:dry": "npm pack --dry-run"
   },
-  "keywords": ["mcp", "library", "knowledge-base", "model-context-protocol"],
+  "keywords": [
+    "mcp",
+    "library",
+    "knowledge-base",
+    "model-context-protocol",
+    "devlib"
+  ],
   "license": "MIT",
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.1",

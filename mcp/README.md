@@ -1,207 +1,267 @@
 # 开发库知识库 MCP 服务 (devlib-kb)
 
-一个基于 [Model Context Protocol](https://modelcontextprotocol.io/) 的本地知识库服务，让 LLM 能够查询企业私有开发库的**能力概述**与**使用方法**。
+一个基于 [Model Context Protocol](https://modelcontextprotocol.io/) 的 MCP 服务，让 LLM 查询企业私有开发库的**能力概述**与**使用方法**。
 
-所有知识内容以 Markdown 文档形式本地存储，纯本地运行，无网络依赖。
+> **v3.0 核心设计**：
+> - npm 包**只携带代码，绝不携带文档**——避免"文档版本被 npm 包版本凝固"
+> - 文档位置由服务侧**显式配置**，未配置则启动失败
+> - 配置走**配置文件**最直观，CLI/env 也能临时覆盖
+> - 支持本地目录（零网络）与 HTTP 远程 KB 两种数据源
 
-## 特性
+---
 
-- 🔒 **纯本地**：知识内容打包在 `libraries/` 目录，适合企业私有资源
-- 📝 **自然语言友好**：知识用 Markdown 编写，LLM 原生理解，编写维护直观
-- 🔌 **标准 MCP**：基于官方 TypeScript SDK，stdio 传输，可被 ZCode / Claude Desktop 等客户端直接调用
-- 🔧 **4 个工具**：列出库、查能力、查用法、搜索库
-- 📦 **零代码扩展**：添加新库只需「建文件夹 + 写两个 md + 改 config.json」
-- 🔄 **无需重启**：知识内容（`libraries/` 下的文件）增删改后立即生效，下一次 LLM 调用自动读取最新内容，无需重启服务
-- 🏷️ **多版本支持**：同一库可同时保存多个版本，查询时可指定版本，默认返回最新
+## 这是给谁用的
 
-## 快速开始
+| 角色 | 关心什么 | 看哪一节 |
+|------|---------|---------|
+| **MCP 部署者**（运维/agent owner） | 怎么配 KB 路径、怎么启动 | [→ 配置数据源](#配置数据源) |
+| **KB owner**（文档维护） | 怎么写文档、放哪 | [→ KB owner 视角](#kb-owner-视角维护文档) |
 
-### 1. 安装依赖 & 编译
+---
 
-```bash
-cd mcp
-npm install
-npm run build
-```
+## 一分钟上手
 
-### 2. 运行
+1. **安装**（agent 端任选其一）：
 
-```bash
-# 编译后运行
-npm start
+   ```bash
+   npx -y devlib-kb           # 临时跑
+   npm i -g devlib-kb          # 全局装
+   ```
 
-# 或开发期直接用 tsx 运行（免编译）
-npm run dev
-```
+2. **写一份配置文件**（放在 devlib-kb 进程的 cwd 下，文件名 `devlib-kb.config.json`）：
 
-### 3. 用 MCP Inspector 调试（可选）
+   ```json
+   {
+     "kbDir": "/var/lib/devlib-kb/libraries"
+   }
+   ```
 
-```bash
-npm run inspect
-```
+   或指向远程 KB：
 
-这会启动一个 Web 界面，可以手动调用各个工具查看返回结果。
+   ```json
+   {
+     "kbUrl": "https://kb.your-company.com/libraries"
+   }
+   ```
 
-## 在 ZCode 中配置
+3. **启动**。完成。
 
-在 ZCode 的 MCP 配置中添加：
+> 没配置文件、也没 CLI/env？进程会**启动失败**，stderr 给出明确提示。
+
+---
+
+## 配置数据源
+
+### 配置方式（三选一，优先级从高到低）
+
+| 优先级 | 方式 | 示例 | 适用 |
+|--------|------|------|------|
+| ① 最高 | CLI 参数 | `devlib-kb --kb-dir=/path` 或 `--kb-url=https://...` | 临时覆盖、脚本 |
+| ② | 环境变量 | `DEVLIB_KB_DIR=/path` 或 `DEVLIB_KB_URL=https://...` | 容器化、CI |
+| ③ 最低 | **配置文件** | cwd 下 `devlib-kb.config.json` | **日常推荐，最直观** |
+
+三者可组合：高优先级覆盖低优先级。但 `kbDir` 和 `kbUrl` **互斥**——同时出现则启动失败。
+
+### 配置文件格式
+
+文件名固定 `devlib-kb.config.json`，放在 devlib-kb 进程的工作目录（cwd）下。字段二选一：
 
 ```json
 {
-  "mcpServers": {
-    "devlib-kb": {
-      "command": "node",
-      "args": ["C:\\Users\\Administrator\\Desktop\\games\\mcp\\dist\\index.js"]
-    }
-  }
+  "kbDir": "/var/lib/devlib-kb/libraries"
 }
 ```
 
-开发期也可用 `npx tsx` 免编译运行：
+或：
+
+```json
+{
+  "kbUrl": "https://kb.your-company.com/libraries"
+}
+```
+
+包内附带 [`devlib-kb.config.example.json`](devlib-kb.config.example.json) 作为模板，复制改一下即可。
+
+### 配置文件查找位置
+
+- **当前工作目录**（cwd）下的 `devlib-kb.config.json`
+- 不会递归向上查找，不会去 `~` 找——**就在 cwd**
+
+> 这意味着：通常把 devlib-kb 部署在固定目录（如 `/opt/devlib-kb`），并把 `devlib-kb.config.json` 也放在那。MCP client 启动 devlib-kb 时把 cwd 设到该目录即可。
+
+### 三种数据源对比
+
+| 模式 | 字段 | 网络开销 | 适合 |
+|------|------|---------|------|
+| 本地目录 | `kbDir` | **零**（每次 `readFileSync`） | 文档不常变、单机/单 agent、对延迟敏感 |
+| HTTP 远程 | `kbUrl` | 每次调用一次 HTTP GET | 多 agent 共享、文档频繁更新、需要集中鉴权 |
+
+---
+
+## KB owner 视角：维护文档
+
+### 文档结构
+
+```
+<KB 根目录>/                    ← kbDir 指向这里，或 kbUrl 的根
+├── config.json                 ← 库注册表（索引）
+└── <library-id>/
+    └── <version>/
+        ├── info.md             ← 能力概述（能做什么）
+        └── usage.md            ← 使用方法（怎么用，含代码示例）
+```
+
+### config.json
+
+```json
+{
+  "libraries": [
+    {
+      "id": "pay-utils",
+      "name": "支付工具库",
+      "description": "内部统一的支付/退款/对账 SDK",
+      "tags": ["支付", "金融"],
+      "versions": [
+        { "version": "1.0.0", "infoDoc": "pay-utils/1.0.0/info.md", "usageDoc": "pay-utils/1.0.0/usage.md" },
+        { "version": "2.1.0", "infoDoc": "pay-utils/2.1.0/info.md", "usageDoc": "pay-utils/2.1.0/usage.md" }
+      ]
+    }
+  ]
+}
+```
+
+### info.md / usage.md 推荐结构
+
+**info.md**：库简介、核心能力（表格）、适用/不适用场景、依赖与兼容性。
+
+**usage.md**：安装、基本用法（完整代码示例）、API 参考、进阶示例、FAQ。
+
+### 首次部署：从代码库种子初始化
+
+代码仓库保留了一份示例 `libraries/`（不入 npm 包，仅源码仓库可见）。首次部署到目标机器时，用 seed 脚本一键拷贝：
+
+```bash
+# 在源码仓库目录下
+DEVLIB_KB_DIR=/var/lib/devlib-kb/libraries npm run seed
+# 或
+npm run seed -- --kb-dir=/var/lib/devlib-kb/libraries
+```
+
+之后该目录就是独立内容，与代码仓库解耦，可独立用 git 管理。
+
+### 修改 / 增删文档
+
+| 操作 | 是否需改 devlib-kb 配置 | 是否需重启 devlib-kb |
+|------|------------------------|---------------------|
+| 修改 config.json | 否 | 否（下次调用即时生效） |
+| 修改 info.md / usage.md | 否 | 否 |
+| 新增库 / 新版本 | 否 | 否 |
+| **改 KB 路径** | 改 `devlib-kb.config.json` | **是**（重启进程读新配置） |
+
+> **热重载**：每次工具调用实时读盘 / HTTP 拉取，无内存缓存。文档改了，下次调用立即看到。
+
+---
+
+## MCP 暴露的工具（4 个）
+
+| 工具名 | 参数 | 作用 |
+|--------|------|------|
+| `list_libraries` | 无 | 列出所有库的 id、名称、简介、标签、**所有可用版本**、最新版本 |
+| `get_library_info` | `libraryId`、`version`(可选) | 返回指定库的能力概述（Markdown）；不传 version 返回最新版本 |
+| `get_usage_guide` | `libraryId`、`version`(可选)、`topic`(可选) | 返回使用方法与代码示例；提供 topic 仅返回相关章节 |
+| `search_libraries` | `query`(必填) | 按关键词在名称、简介、标签中搜索，返回匹配的库列表 |
+
+> 版本解析：`version` 不传时按 semver 自动返回最新版；不存在则返回错误并列出可用版本。
+
+---
+
+## agent 接入示例
+
+agent 配置（典型）——把 cwd 指向放有 `devlib-kb.config.json` 的目录：
 
 ```json
 {
   "mcpServers": {
     "devlib-kb": {
       "command": "npx",
-      "args": ["tsx", "C:\\Users\\Administrator\\Desktop\\games\\mcp\\src\\index.ts"]
+      "args": ["-y", "devlib-kb"],
+      "cwd": "/opt/devlib-kb"
     }
   }
 }
 ```
 
-## 暴露的工具
+其中 `/opt/devlib-kb/devlib-kb.config.json` 内容为 `{ "kbDir": "/var/lib/devlib-kb/libraries" }`。
 
-| 工具名 | 参数 | 作用 |
-|--------|------|------|
-| `list_libraries` | 无 | 列出所有库的 id、名称、简介、标签、**所有可用版本**、最新版本 |
-| `get_library_info` | `libraryId`（必填）、`version`（可选） | 返回指定库的能力概述（Markdown）；不传 version 返回最新版本 |
-| `get_usage_guide` | `libraryId`（必填）、`version`（可选）、`topic`（可选） | 返回使用方法与代码示例；不传 version 返回最新版本；提供 topic 时仅返回相关章节 |
-| `search_libraries` | `query`（必填） | 按关键词在名称、简介、标签中搜索，返回匹配的库列表（含可用版本） |
-
-> **版本解析规则**：`version` 参数不传时，自动返回语义化最新的版本（如 `2.0.0` > `1.0.0`）。
-> 传入精确版本号则返回对应版本；版本不存在则返回错误并列出可用版本。
-
-## 添加新的开发库
-
-添加一个企业私有库只需 3 步：
-
-### 第 1 步：创建库文件夹与版本子文件夹
-
-在 `libraries/` 下新建一个以库 id 命名的文件夹，再在其中按版本号建子文件夹：
-
-```
-libraries/
-└── my-utils/
-    ├── 1.0.0/
-    │   ├── info.md
-    │   └── usage.md
-    └── 2.1.0/
-        ├── info.md
-        └── usage.md
-```
-
-> 同一库可保存多个版本；若只需单版本，放一个版本子文件夹即可。
-
-### 第 2 步：编写 Markdown 文档
-
-每个版本文件夹下放两个文件：
-
-**`info.md`** — 能力概述（这个库能做什么）：
-
-```markdown
-# My Utils v1.0.0
-
-## 简介
-一句话描述这个库的用途。
-
-## 核心能力
-| 能力 | 说明 |
-|------|------|
-| ... | ... |
-
-## 适用场景
-- 场景一
-- 场景二
-```
-
-**`usage.md`** — 使用方法（怎么用）：
-
-```markdown
-# My Utils — 使用方法
-
-## 安装
-npm install @my-org/my-utils@1.0.0
-
-## 基本用法
-（代码示例）
-
-## API 参考
-（各函数的签名、参数、返回值）
-
-## 常见问题
-（FAQ）
-```
-
-> 参考 `libraries/example-lib/` 下各版本的示例文件了解完整格式。
-
-### 第 3 步：在 config.json 中注册
-
-编辑 `libraries/config.json`，在 `libraries` 数组中添加条目，`versions` 数组列出所有版本：
+不想用配置文件、走 env 的场景（如容器）：
 
 ```json
 {
-  "id": "my-utils",
-  "name": "My Utils",
-  "description": "内部通用工具函数库",
-  "tags": ["工具", "内部"],
-  "versions": [
-    {
-      "version": "1.0.0",
-      "infoDoc": "my-utils/1.0.0/info.md",
-      "usageDoc": "my-utils/1.0.0/usage.md"
-    },
-    {
-      "version": "2.1.0",
-      "infoDoc": "my-utils/2.1.0/info.md",
-      "usageDoc": "my-utils/2.1.0/usage.md"
+  "mcpServers": {
+    "devlib-kb": {
+      "command": "npx",
+      "args": ["-y", "devlib-kb"],
+      "env": { "DEVLIB_KB_DIR": "/var/lib/devlib-kb/libraries" }
     }
-  ]
+  }
 }
 ```
 
-保存后立即生效，无需修改任何代码，也无需重启服务。
+---
 
-> **为什么不需要重启？** 本服务每次工具调用时都从磁盘实时读取 `config.json` 和 Markdown 文件，没有内存缓存。因此 `libraries/` 下的任何修改（新增库、修改文档、添加版本）保存后，下一次 LLM 调用自动读到最新内容。
->
-> **唯一需要重启的情况**：修改了 MCP 服务自身的代码（`src/` 下的 TypeScript），需要 `npm run build` 后重启进程。知识内容的增删改永远不需要重启。
+## npm 包结构
 
-## 项目结构
+`npm publish` 出去的 tarball：
 
 ```
-mcp/
-├── package.json
+dist/                                  ← 编译产物
+├── index.js
+├── libraryLoader.js
+└── tools.js
+devlib-kb.config.example.json          ← 配置模板
+README.md
+package.json
+```
+
+**不携带 `libraries/`**——文档必须独立管理与部署。
+
+---
+
+## 设计原则
+
+1. **包不携带文档**：避免文档版本被 npm 包版本凝固；依赖方不必为文档更新升级包
+2. **配置显式**：未配置则启动失败，拒绝隐式行为（不猜路径、不读包内资源）
+3. **配置直观**：配置文件是首选方式，比 CLI/env 更易读、易审阅
+4. **本地优先**：默认数据源是本地目录（零网络），HTTP 是可选项
+5. **热重载**：每次工具调用实时读取，文档改了立即生效
+
+---
+
+## 项目结构（源码仓库）
+
+```
+mcp/                                   ← MCP 服务源码仓库
+├── package.json                       # name=devlib-kb, version=3.0.0
 ├── tsconfig.json
-├── README.md
+├── README.md                          # 本文件
+├── devlib-kb.config.example.json      # 配置模板（随包发布）
+├── docs/{HLD.md,LLD.md}               # 设计文档
+├── scripts/seed-kb.ts                 # 首次部署：拷贝种子到 kbDir
 ├── src/
-│   ├── index.ts            # 入口：创建 MCP Server，启动 stdio 传输
-│   ├── tools.ts            # 4 个工具的定义与 handler
-│   └── libraryLoader.ts    # 读取 config.json，加载 Markdown，版本解析
-├── libraries/
-│   ├── config.json         # 库注册表（索引）
-│   └── example-lib/        # 示例库（格式模板）
-│       ├── 1.0.0/
-│       │   ├── info.md     # v1.0.0 能力概述
-│       │   └── usage.md    # v1.0.0 使用方法
-│       └── 2.0.0/
-│           ├── info.md     # v2.0.0 能力概述
-│           └── usage.md    # v2.0.0 使用方法
-└── dist/                   # 编译输出（npm run build 后生成）
+│   ├── index.ts                       # 入口：McpServer + stdio
+│   ├── tools.ts                       # 4 个工具定义与 handler
+│   └── libraryLoader.ts               # 配置解析（CLI>env>file）+ 本地/HTTP I/O
+├── libraries/                         # ★仅源码仓库可见，不入 npm 包；用作 seed 源
+│   ├── config.json
+│   └── example-lib/{1.0.0,2.0.0}/{info.md,usage.md}
+└── dist/                              # 编译输出（npm publish 会带）
 ```
+
+---
 
 ## 技术栈
 
-- Node.js + TypeScript（ES2022、NodeNext 模块）
+- Node.js >= 18（内置 `fetch`）
 - `@modelcontextprotocol/sdk`（官方 MCP TypeScript SDK）
 - `zod`（参数校验）
 - stdio 传输

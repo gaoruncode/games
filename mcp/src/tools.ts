@@ -27,9 +27,9 @@ export function registerTools(server: McpServer): void {
         "调用此工具可了解有哪些库可供进一步查询。",
     },
     async () => {
-      const libs = listLibraries();
+      const libs = await listLibraries();
       if (libs.length === 0) {
-        return textContent("知识库中暂无已注册的库。请在 libraries/config.json 中添加库条目。");
+        return textContent("知识库中暂无已注册的库。请在 KB 服务根目录下添加 config.json 与库条目。");
       }
 
       const lines = libs.map(
@@ -61,7 +61,7 @@ export function registerTools(server: McpServer): void {
       },
     },
     async ({ libraryId, version }) => {
-      const info = getLibraryInfo(libraryId, version);
+      const info = await getLibraryInfo(libraryId, version);
       return textContent(info);
     }
   );
@@ -89,7 +89,7 @@ export function registerTools(server: McpServer): void {
       },
     },
     async ({ libraryId, version, topic }) => {
-      const guide = getUsageGuide(libraryId, version, topic);
+      const guide = await getUsageGuide(libraryId, version, topic);
       return textContent(guide);
     }
   );
@@ -107,7 +107,7 @@ export function registerTools(server: McpServer): void {
       },
     },
     async ({ query }) => {
-      const results = searchLibraries(query);
+      const results = await searchLibraries(query);
       if (results.length === 0) {
         return textContent(`未找到与 "${query}" 匹配的库。`);
       }
